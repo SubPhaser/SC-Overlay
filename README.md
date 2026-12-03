@@ -27,7 +27,7 @@ Face tracking that already works through Steam Link (VRCFaceTracking); SC Overla
 | Click | trigger | trigger | pinch |
 | Right click | stick press | stick press | thumb to middle finger |
 | Scroll | stick | stick | pinch and swipe up or down |
-| Show or hide the desktop | both triggers and both grips together | left trackpad click | open palm |
+| Show or hide the desktop | both triggers and both grips together | left trackpad click | look at your open palm |
 | Move the desktop | hold the grip while looking at it | hold the grip while looking at it | |
 | Point with the controller instead of your eyes | both triggers together | both triggers together | |
 
