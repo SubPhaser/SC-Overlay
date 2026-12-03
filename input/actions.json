@@ -1,0 +1,92 @@
+{
+  "default_bindings": [
+    {
+      "controller_type": "oculus_touch",
+      "binding_url": "bindings_oculus_touch.json"
+    },
+    {
+      "controller_type": "knuckles",
+      "binding_url": "bindings_knuckles.json"
+    },
+    {
+      "controller_type": "svl_hand_interaction_augmented",
+      "binding_url": "bindings_svl_hand_interaction_augmented.json"
+    }
+  ],
+  "actions": [
+    {
+      "name": "/actions/main/in/click",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/main/in/trigger_value",
+      "type": "vector1"
+    },
+    {
+      "name": "/actions/main/in/rclick",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/main/in/grab",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/main/in/stick",
+      "type": "vector2"
+    },
+    {
+      "name": "/actions/main/in/pointer",
+      "type": "pose"
+    },
+    {
+      "name": "/actions/main/in/btn_a",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/main/in/btn_b",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/main/in/btn_pad",
+      "type": "boolean"
+    },
+    {
+      "name": "/actions/main/in/skel_left",
+      "type": "skeleton",
+      "skeleton": "/skeleton/hand/left"
+    },
+    {
+      "name": "/actions/main/in/skel_right",
+      "type": "skeleton",
+      "skeleton": "/skeleton/hand/right"
+    },
+    {
+      "name": "/actions/main/out/haptic",
+      "type": "vibration"
+    }
+  ],
+  "action_sets": [
+    {
+      "name": "/actions/main",
+      "usage": "single"
+    }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_US",
+      "/actions/main": "SC Overlay",
+      "/actions/main/in/click": "Left click where you look",
+      "/actions/main/in/grab": "Grab a panel",
+      "/actions/main/in/stick": "Scroll / size and opacity while grabbing",
+      "/actions/main/in/pointer": "Pointer when no eye data",
+      "/actions/main/out/haptic": "Click tick",
+      "/actions/main/in/rclick": "Right click where you look",
+      "/actions/main/in/btn_a": "A or X (for the show/hide combo)",
+      "/actions/main/in/btn_b": "B or Y (for the show/hide combo)",
+      "/actions/main/in/skel_left": "Left hand fingers (open palm check)",
+      "/actions/main/in/skel_right": "Right hand fingers (open palm check)",
+      "/actions/main/in/btn_pad": "Trackpad click (button combos)",
+      "/actions/main/in/trigger_value": "Trigger pull (Index: clicks at half)"
+    }
+  ]
+}

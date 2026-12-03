@@ -1,0 +1,85 @@
+{
+  "controller_type": "svl_hand_interaction_augmented",
+  "name": "SC Overlay default (Steam Link hands)",
+  "description": "Index pinch clicks where you look, middle-finger pinch right clicks; a pinch moved up or down scrolls; no grab with a fist",
+  "bindings": {
+    "/actions/main": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/index_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/index_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/middle_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/rclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/middle_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/rclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/grab"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/grab"
+            }
+          }
+        }
+      ],
+      "poses": [
+        {
+          "path": "/user/hand/left/pose/tip",
+          "output": "/actions/main/in/pointer"
+        },
+        {
+          "path": "/user/hand/right/pose/tip",
+          "output": "/actions/main/in/pointer"
+        }
+      ],
+      "skeleton": [
+        {
+          "output": "/actions/main/in/skel_left",
+          "path": "/user/hand/left/input/skeleton/left"
+        },
+        {
+          "output": "/actions/main/in/skel_right",
+          "path": "/user/hand/right/input/skeleton/right"
+        }
+      ]
+    }
+  }
+}

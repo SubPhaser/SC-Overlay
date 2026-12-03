@@ -1,0 +1,11 @@
+# private notes, the error report server and its reader
+PLAN.md
+DEVELOPMENT.md
+reports.py
+server/
+# build output and local renders
+bin/
+preview/
+*.obj
+*.pdb
+*.log

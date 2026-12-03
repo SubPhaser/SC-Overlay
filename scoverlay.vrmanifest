@@ -1,0 +1,13 @@
+{
+  "source": "builtin",
+  "applications": [
+    {
+      "app_key": "sc.overlay",
+      "launch_type": "binary",
+      "binary_path_windows": "bin/scoverlay.exe",
+      "is_dashboard_overlay": true,
+      "action_manifest_path": "input/actions.json",
+      "strings": { "en_us": { "name": "SC Overlay", "description": "The desktop in VR, clicked where you look" } }
+    }
+  ]
+}
