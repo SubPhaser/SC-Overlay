@@ -10,7 +10,7 @@ Right now: Meta Quest Pro streaming over Steam Link, with Quest Pro or Valve Ind
 
 ## Install
 
-Download [SCOverlay-win-Setup.exe](../../releases/latest/download/SCOverlay-win-Setup.exe) and run it. One click, nothing to set up. It starts with SteamVR from then on and updates itself.
+Download [SCOverlay-win-Setup.exe](../../releases/latest/download/SCOverlay-win-Setup.exe) and run it. One click, nothing to set up. It starts with SteamVR from then on and updates itself: a new version downloads in the background, and **Install now** in the settings puts it in within seconds without leaving VR (or it goes in at the next start).
 
 Windows may say the publisher is unknown: click **More info**, then **Run anyway**.
 

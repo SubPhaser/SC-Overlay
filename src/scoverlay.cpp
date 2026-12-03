@@ -162,6 +162,7 @@ settings.json is written on every change. Fatal errors are logged, shown as a St
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <fstream>
 #include <sstream>
 #include <mmsystem.h>
@@ -1664,6 +1665,7 @@ static bool g_advOpen = false;
 static int g_eyeState = 0;   // 0 no eye data, 1 arriving
 static int g_faceState = 0;  // 0 no data to forward, 1 forwarded, 2 nothing listens on the user's port
 static std::wstring g_updateText, g_portNote;
+static std::atomic<bool> g_updReady{ false };  // an update is downloaded: the row offers Install now
 static std::vector<std::pair<std::wstring, G::Bitmap*>> g_thumbs;  // a small picture of each monitor, by monitor id
 static bool g_recording = false;  // a combo is being recorded
 static int g_recWhich = 0;        // which: 0 the show/hide combo, 1 the eyes/controller switch
@@ -1909,7 +1911,7 @@ header(1, 30, L"SCREEN");
     hair(2, 176);
     rowBg(2, 176, 100, W_UPDATE, false, true);
     tile(2, 200, IC_UPDATE);
-    uiText(*g, L"Check for updates", (float)COL_X[2] + TRACK_X, 176, 300, 100, 32, I_AMBER);
+    uiText(*g, g_updReady ? L"Install now" : L"Check for updates", (float)COL_X[2] + TRACK_X, 176, 300, 100, 32, I_AMBER);
     if (!g_updateText.empty()) uiText(*g, g_updateText, (float)COL_X[2] + 330, 176, COL_W - 358.0f, 100, 24, I_INK2, 2);
     widget(W_UPDATE, COL_X[2], 176, COL_W, 100);
 
@@ -2021,15 +2023,18 @@ static void drawCalDot(Canvas& c, float fill) {
     c.upload();
 }
 
-// Updates come from the GitHub releases through Velopack: an installed copy asks at start and on "Check for updates",
-// downloads a newer version in the background and leaves it to Velopack's Update.exe, which waits until SC Overlay
-// exits (SteamVR quitting closes it) and installs it then; SteamVR starts the new version next time. A copy that is
+// Updates come from the GitHub releases through Velopack: an installed copy asks at start and on "Check for updates"
+// and downloads a newer version in the background. Its row then turns into "Install now": SC Overlay hands the update
+// to Velopack's Update.exe, saves and exits, and Update.exe swaps the files and starts it again a few seconds later,
+// with SteamVR still running. Left alone, the downloaded update is applied at the next start (Velopack's auto apply in
+// VelopackApp::Run). Settings and calibration live in %APPDATA%\SCOverlay, outside the swapped files. A copy that is
 // not installed (a build folder) has no Update.exe one folder above the program and says so. A failed check (no
 // network, GitHub down) is shown in the row and logged, and the next check tries again.
 static const char* UPDATE_URL = "https://github.com/SubPhaser/SC-Overlay/releases/latest/download";
 static std::mutex g_updMx;
 static std::wstring g_updNext;            // the row's text from the update thread, taken over by the frame loop
 static std::atomic<bool> g_updNew{ false }, g_updBusy{ false };
+static std::optional<Velopack::VelopackAsset> g_updAsset;  // the downloaded release, guarded by g_updMx
 static void updateSay(const std::wstring& t) { { std::lock_guard<std::mutex> lk(g_updMx); g_updNext = t; } g_updNew = true; }
 static void updateCheck() {
     std::wstring up = g_root.substr(0, g_root.find_last_of(L'\\')) + L"\\Update.exe";
@@ -2043,16 +2048,21 @@ static void updateCheck() {
     std::thread([] {
         try {
             Velopack::UpdateManager mgr(UPDATE_URL);
-            if (auto pending = mgr.UpdatePendingRestart()) {
-                updateSay(wide(pending->Version) + L" installs when SteamVR closes");
-            } else if (auto info = mgr.CheckForUpdates()) {
-                std::string v = info->TargetFullRelease.Version;
-                updateSay(L"downloading " + wide(v) + L"...");
-                logf("update check: %s is out, downloading", v.c_str());
-                mgr.DownloadUpdates(info.value());
-                mgr.WaitExitThenApplyUpdates(info.value(), true, false);
-                updateSay(wide(v) + L" installs when SteamVR closes");
-                logf("update %s downloaded, it installs when SC Overlay exits", v.c_str());
+            std::optional<Velopack::VelopackAsset> ready = mgr.UpdatePendingRestart();
+            if (!ready) {
+                if (auto info = mgr.CheckForUpdates()) {
+                    std::string v = info->TargetFullRelease.Version;
+                    updateSay(L"downloading " + wide(v) + L"...");
+                    logf("update check: %s is out, downloading", v.c_str());
+                    mgr.DownloadUpdates(info.value());
+                    ready = info->TargetFullRelease;
+                }
+            }
+            if (ready) {
+                { std::lock_guard<std::mutex> lk(g_updMx); g_updAsset = ready; }
+                g_updReady = true;
+                updateSay(wide(ready->Version) + L" is ready");
+                logf("update %s downloaded: Install now in the settings, or it applies at the next start", ready->Version.c_str());
             } else {
                 updateSay(L"up to date");
                 logf("update check: up to date (%s)", SC_VERSION);
@@ -2063,6 +2073,22 @@ static void updateCheck() {
         }
         g_updBusy = false;
     }).detach();
+}
+
+static bool updateInstallNow() {
+    std::optional<Velopack::VelopackAsset> a;
+    { std::lock_guard<std::mutex> lk(g_updMx); a = g_updAsset; }
+    if (!a) return false;
+    try {
+        Velopack::UpdateManager mgr(UPDATE_URL);
+        mgr.WaitExitThenApplyUpdates(*a, true, true);
+    } catch (const std::exception& e) {
+        updateSay(L"install failed, try again");
+        logf("update %s: install now failed: %s", a->Version.c_str(), e.what());
+        return false;
+    }
+    logf("update %s: installing now, SC Overlay exits and comes back by itself", a->Version.c_str());
+    return true;
 }
 
 // ---------------------------------------------------------------- overlays
@@ -2405,7 +2431,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (id >= W_MON0) {
             int i = id - W_MON0;
             if (i < (int)g_mons.size()) { g_cfg.monitorId = g_mons[i].id; configDirtyEarly = true; capStop(); g_cap.nextTry = 0; logf("monitor chosen: %s", utf8(g_mons[i].name).c_str()); }
-        } else if (id == W_UPDATE) updateCheck();
+        } else if (id == W_UPDATE) { if (!g_updReady) updateCheck(); else if (updateInstallNow()) g_run = false; }
         else if (id == W_REPORTS) { g_cfg.sendErrors = !g_cfg.sendErrors; g_sendErrors = g_cfg.sendErrors; configDirtyEarly = true; logf(g_cfg.sendErrors ? "error reports on" : "error reports off"); }
         else if (id == W_ADV) g_advOpen = !g_advOpen;
         else if (id >= W_OPEN0 && id <= W_OPEN2) {
@@ -3188,6 +3214,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
 
     if (ms.down) mouseEvent(ms.px, ms.py, MOUSEEVENTF_LEFTUP);
+    if (configDirty) { g_cfg.desk.pose = g_desk.pose; g_cfg.desk.width = g_desk.w; saveConfig(); }
     g_run = false;
     closesocket(g_oscIn.load());
     osc.join();
