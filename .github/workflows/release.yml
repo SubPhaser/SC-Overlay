@@ -40,9 +40,9 @@ jobs:
           $repo = "https://github.com/${{ github.repository }}"
           vpk download github --repoUrl $repo --token $env:GH_TOKEN
           if ($LASTEXITCODE) { throw "vpk download failed" }
-          vpk pack --packId SCOverlay --packVersion $v --packDir pack --mainExe bin/scoverlay.exe --packTitle "SC Overlay" --packAuthors SubPhaser --noPortable
-          if ($LASTEXITCODE) { throw "vpk pack failed" }
           $notes = (Get-Content CHANGELOG.md -Raw) -split "(?m)^## " | Where-Object { $_.StartsWith("$v") } | Select-Object -First 1
           Set-Content -Path notes.md -Value ($notes -replace "^$([regex]::Escape($v))\s*", "")
-          vpk upload github --repoUrl $repo --token $env:GH_TOKEN --publish --releaseName "SC Overlay $v" --tag "v$v" --releaseNotes notes.md
+          vpk pack --packId SCOverlay --packVersion $v --packDir pack --mainExe bin/scoverlay.exe --packTitle "SC Overlay" --packAuthors SubPhaser --runtime win-x64 --shortcuts StartMenuRoot --noPortable --releaseNotes notes.md
+          if ($LASTEXITCODE) { throw "vpk pack failed" }
+          vpk upload github --repoUrl $repo --token $env:GH_TOKEN --publish --releaseName "SC Overlay $v" --tag "v$v"
           if ($LASTEXITCODE) { throw "vpk upload failed" }
