@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Only a controller points: without eye data, tracked hands no longer aim at the desktop.
+
 ## 1.1.0
 
 - Virtual Desktop: eyes, controllers and tracked hands, with the palm button to show or hide the desktop.

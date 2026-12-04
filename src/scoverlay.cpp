@@ -2692,7 +2692,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             } else if (hmdOk && gt > 0 && t - gt < 0.25) {
                 org = col(hmd, 3); dir = norm(xdir(hmd, gazeCorrect(gd))); haveRay = eye = true;
             } else {
-                int ph = poseOk[1] ? 1 : (poseOk[0] ? 0 : -1);
+                // without eye data a controller points; a tracked hand never does (on any streamer)
+                int ph = poseOk[1] && !handTracked[1] ? 1 : (poseOk[0] && !handTracked[0] ? 0 : -1);
                 if (ph >= 0) { org = col(hpose[ph], 3); dir = norm(col(hpose[ph], 2) * -1.0f); haveRay = true; }
             }
         }
