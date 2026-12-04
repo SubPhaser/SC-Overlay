@@ -11,6 +11,14 @@
     {
       "controller_type": "svl_hand_interaction_augmented",
       "binding_url": "bindings_svl_hand_interaction_augmented.json"
+    },
+    {
+      "controller_type": "rift",
+      "binding_url": "bindings_rift.json"
+    },
+    {
+      "controller_type": "vd_hand_controller",
+      "binding_url": "bindings_vd_hand_controller.json"
     }
   ],
   "actions": [
@@ -61,6 +69,10 @@
       "skeleton": "/skeleton/hand/right"
     },
     {
+      "name": "/actions/main/in/gaze",
+      "type": "eyetracking"
+    },
+    {
       "name": "/actions/main/out/haptic",
       "type": "vibration"
     }
@@ -86,7 +98,8 @@
       "/actions/main/in/skel_left": "Left hand fingers (open palm check)",
       "/actions/main/in/skel_right": "Right hand fingers (open palm check)",
       "/actions/main/in/btn_pad": "Trackpad click (button combos)",
-      "/actions/main/in/trigger_value": "Trigger pull (Index: clicks at half)"
+      "/actions/main/in/trigger_value": "Trigger pull (Index: clicks at half)",
+      "/actions/main/in/gaze": "Eye gaze (headset eye tracking)"
     }
   ]
 }

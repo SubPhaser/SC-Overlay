@@ -93,7 +93,8 @@ types plain, with Shift and with AltGr (the AltGr character small in the bottom 
 until fn is pressed again (the panel grows by that row). Shift, Ctrl, Alt, AltGr
 and Win are one-shot: they hold for the next key. Characters are typed as Unicode, so the program receiving them sees
 exactly the character on the cap; Ctrl, Alt and Win combinations send the key itself.
-Hand tracking (Steam Link hands, controller type svl_hand_interaction_augmented, own bindings in input\): a pinch
+Hand tracking (Steam Link hands, controller type svl_hand_interaction_augmented; Virtual Desktop hands, vd_hand_controller,
+with the same inputs; own bindings in input\): a pinch
 is the trigger and a thumb-to-middle-finger pinch is the right click. On the desktop a short pinch clicks; a pinch
 held still for 0.3 s (shorter turns quick taps into drags) presses the mouse button down (a tick says so) and then the press follows the gaze until the
 pinch opens, for dragging windows and selecting text; a pinch that moves the hand up or down by 2.5 cm scrolls like a
@@ -119,7 +120,10 @@ The real mouse wins: while he moves or clicks the physical mouse (a low-level ho
 (its current shape: arrow, text beam, hand) is drawn on the desktop at its true size, since desktop duplication leaves
 the pointer out of the image. Then the gaze takes over again.
 
-Eye data: Steam Link sends OSC (/sl/eyeTrackedGazePoint, three floats, a head-space direction, -Z forward) to its OSC
+Eye data, first source: SteamVR's own eye input, the action /actions/main/in/gaze of type eyetracking bound to
+/user/head/eyetracking per HMD controller type (input/bindings_rift.json: Virtual Desktop). Its world-space ray is turned
+into the head's space and feeds the same path as OSC; while it flows, OSC packets are ignored.
+Second source: Steam Link sends OSC (/sl/eyeTrackedGazePoint, three floats, a head-space direction, -Z forward) to its OSC
 output port (SteamVR setting driver_vrlink/OSCOutPort; unset means Steam Link's default, 9000, VRChat's own port). That
 port belongs to whatever the user already runs (the VRCFaceTracking Steam Link module has 9015 hard-coded and binds it
 alone), so at every start SC Overlay reads it: a value it did not write itself is the user's own and is kept in
@@ -509,6 +513,7 @@ static std::mutex g_gazeMx;
 static V3 g_gazeDir = v3(0, 0, -1);
 static double g_gazeT = -1;
 static std::atomic<uint64_t> g_gazeCount{0};
+static std::atomic<double> g_actGazeT{-1};  // last valid sample of SteamVR's own eye input; while it flows, OSC is ignored
 static std::atomic<bool> g_run{true};
 
 static uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -531,6 +536,7 @@ static void oscParse(const uint8_t* p, size_t n, int depth) {
     if (tl < 4 || memcmp(p + i, ",fff", 4) != 0 || a + 12 > n) return;
     V3 d = v3(bef(p + a), bef(p + a + 4), bef(p + a + 8));
     if (!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z) || len(d) < 1e-4f) return;
+    if (nowS() - g_actGazeT.load() < 0.25) return;
     std::lock_guard<std::mutex> lk(g_gazeMx);
     g_gazeDir = norm(d); g_gazeT = nowS(); g_gazeCount++;
 }
@@ -2312,6 +2318,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     act("/actions/main/in/btn_a", aBtnA); act("/actions/main/in/btn_b", aBtnB); act("/actions/main/in/btn_pad", aBtnPad);
     vr::VRActionHandle_t aSkel[2];  // the tracked hands' fingers, for the open palm check
     act("/actions/main/in/skel_left", aSkel[0]); act("/actions/main/in/skel_right", aSkel[1]);
+    vr::VRActionHandle_t aGaze; act("/actions/main/in/gaze", aGaze);  // SteamVR's own eye input (bindings_<HMD type>.json)
     vr::VRInput()->GetInputSourceHandle("/user/hand/left", &hand[0]);
     vr::VRInput()->GetInputSourceHandle("/user/hand/right", &hand[1]);
 
@@ -2390,9 +2397,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     bool menuOpen = false, gearHover = false, gearDirty = true, lockHover = false, lockDirty = true, menuDirty = true; int menuHand = -1; float menuHead0 = 0;
     bool hot = false; int hotFrames = 0;
     bool prevClick[2] = {}, prevGrab[2] = {}, prevR[2] = {}, consumed[2] = {};
+    double palmOpenT = -10;  // last show by the palm button
     bool ctrlMode = false;  // the controllers point instead of the eyes
     int activeHand = 1;     // in controller mode: the hand whose trigger was pulled last
-    bool handTracked[2] = {}; double typeCheckAt = 0;  // a hand seen by the headset's cameras, no controller
+    bool handTracked[2] = {}, vdHand[2] = {}, ctrlHeld[2] = {}; double typeCheckAt = 0;  // a hand seen by the headset's cameras, no controller
     struct Pinch { bool on = false, scrolling = false, dragging = false; double t0 = 0; float startY = 0, lastY = 0, lx = 0, ly = 0; } pinch[2];
     float glideV = 0, glideAcc = 0;  // wheel units per second after a pinch swipe lets go, and its fraction
     double riseT[2 * B_PER_HAND]; for (double& r : riseT) r = -10;
@@ -2626,7 +2634,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         {   // the eyes/controller switch: its buttons pressed together (within 0.4 s) while a panel is looked at, then let go.
             // A button of the show/hide combo joining in (its grips on Quest: that combo starting) spoils it; other buttons
             // do not, since a hand resting on an Index controller reads as a held grip.
-            uint32_t m = (handTracked[0] && handTracked[1]) || g_recording || recSwallow ? 0 : g_cfg.switchCombo[fam()];
+            // with no controller in either hand only the eyes point: the switch is off, and a switch made with
+            // controllers falls back to the eyes once both are gone. A hand losing tracking reads as no device for a moment,
+            // so "no controller" is the test, never "both hands tracked" (that let a pinch pair switch on Virtual Desktop)
+            bool anyCtrl = ctrlHeld[0] || ctrlHeld[1];
+            if (ctrlMode && !anyCtrl) { ctrlMode = false; logf("no controller in either hand: the eyes point"); }
+            uint32_t m = !anyCtrl || g_recording || recSwallow ? 0 : g_cfg.switchCombo[fam()];
             uint32_t spoilers = g_cfg.combo[fam()] & ~m;
             bool all = m != 0, anyM = false, other = false; double lo = 1e9, hi = -1e9; int otherBtn = -1;
             for (int i = 0; i < 2 * B_PER_HAND; i++) {
@@ -2655,6 +2668,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         // where the user looks (eye) or points (right controller, else left)
         V3 org, dir; bool haveRay = false, eye = false;
         V3 gd; double gt;
+        if (hmdOk) {
+            // SteamVR's eye input gives a world-space ray; turned into the head's space it feeds the same path as OSC
+            vr::VREyeTrackingData_t ed{};
+            if (vr::VRInput()->GetEyeTrackingDataRelativeToNow(aGaze, vr::TrackingUniverseStanding, 0.f, &ed, sizeof ed) == vr::VRInputError_None && ed.bValid) {
+                V3 w = v3(ed.vGazeTarget.v[0] - ed.vGazeOrigin.v[0], ed.vGazeTarget.v[1] - ed.vGazeOrigin.v[1], ed.vGazeTarget.v[2] - ed.vGazeOrigin.v[2]);
+                V3 d = v3(dot(col(hmd, 0), w), dot(col(hmd, 1), w), dot(col(hmd, 2), w));
+                if (std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z) && len(d) > 1e-4f) {
+                    if (g_actGazeT.load() < 0) logf("eye data from SteamVR's eye input");
+                    g_actGazeT = t;
+                    std::lock_guard<std::mutex> lk(g_gazeMx);
+                    g_gazeDir = norm(d); g_gazeT = t; g_gazeCount++;
+                }
+            }
+        }
         { std::lock_guard<std::mutex> lk(g_gazeMx); gd = g_gazeDir; gt = g_gazeT; }
         {
             if (ctrlMode) for (int h = 0; h < 2; h++) if (click[h] && !prevClick[h] && poseOk[h]) activeHand = h;
@@ -2678,13 +2705,27 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             V3 wpH[2], teH[2]; bool want[2] = {};
             for (int h = 0; h < 2; h++) {
                 if (!poseOk[h] || !hmdOk || !handTracked[h]) { wantSince[h] = -1; continue; }
-                V3 wp = col(hpose[h], 3), toEye = col(hmd, 3) - wp; float d = len(toEye); toEye = norm(toEye);
+                V3 wp = col(hpose[h], 3);
+                // Virtual Desktop puts a tracked hand's pointer pose 20-40 cm below the palm (measured), so its palm is
+                // taken from the skeleton: halfway between the wrist bone and the middle finger's first joint
+                if (vdHand[h]) {
+                    vr::InputPoseActionData_t sp{}; vr::VRBoneTransform_t bones[31];
+                    if (vr::VRInput()->GetPoseActionDataForNextFrame(aSkel[h], vr::TrackingUniverseStanding, &sp, sizeof sp, vr::k_ulInvalidInputValueHandle) == vr::VRInputError_None
+                        && sp.bActive && sp.pose.bPoseIsValid
+                        && vr::VRInput()->GetSkeletalBoneData(aSkel[h], vr::VRSkeletalTransformSpace_Model, vr::VRSkeletalMotionRange_WithoutController, bones, 31) == vr::VRInputError_None) {
+                        const float* a = bones[1].position.v; const float* b = bones[12].position.v;
+                        wp = col(mul(sp.pose.mDeviceToAbsoluteTracking, translate((a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f, (a[2] + b[2]) * 0.5f)), 3);
+                    }
+                }
+                V3 toEye = col(hmd, 3) - wp; float d = len(toEye); toEye = norm(toEye);
                 V3 look = eye ? dir : norm(col(hmd, 2) * -1.0f);
                 float aim = dot(look, toEye * -1.0f);  // 1 when the gaze points straight at the palm
                 // his gestures, recorded: an open palm looked at from 28-39 cm points the tip pose's y axis at the eyes on the
                 // left hand (dot 0.88-0.92) and away from them on the right (-0.95 to -0.98: the right hand's pose is mirrored);
                 // on the racing wheel that dot stays within 0.3 (left) and 0.4 (right) of zero
-                float py = dot(col(hpose[h], 1), toEye) * (h == 0 ? 1.0f : -1.0f);
+                // Virtual Desktop hands (measured the same way, palm at 31-35 cm): the pose's x axis points at the eyes instead,
+                // +0.97 on the left palm and -0.95 on the right, 0.35-0.45 off it with the hand at rest
+                float py = dot(col(hpose[h], vdHand[h] ? 0 : 1), toEye) * (h == 0 ? 1.0f : -1.0f);
                 bool on = was && wasPalm && wasHand == h;
                 // and the hand is open: index to little finger all nearly straight, from SteamVR's skeleton summary
                 // (curl 0 straight, 1 a fist), so a fist or a hand round a wheel turned to the eyes shows nothing
@@ -2698,13 +2739,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 bool open = curl < (on ? 0.35f : 0.25f);
                 // PALMLOG (taken out once the palm works for him): why a palm facing the eyes does or does not show
                 static double palmLogT[2] = {};
-                if (py > 0.5f && d < 0.8f && t - palmLogT[h] > 0.3) {
+                if (!vdHand[h] && py > 0.5f && d < 0.8f && t - palmLogT[h] > 0.3) {
                     palmLogT[h] = t;
-                    logf("PALMLOG %s py %.2f(>0.75) d %.2f(<0.65) aim %.2f(>0.9) curl %.2f(<0.25) eye %d", h ? "R" : "L", py, d, aim, curl, eye ? 1 : 0);
+                    V3 rel = wp - col(hmd, 3), hh = v3(dot(col(hmd, 0), rel), dot(col(hmd, 1), rel), dot(col(hmd, 2), rel));
+                    V3 lh = v3(dot(col(hmd, 0), look), dot(col(hmd, 1), look), dot(col(hmd, 2), look));
+                    logf("PALMLOG %s py %.2f(>0.75) d %.2f(<0.65) aim %.2f(>0.9) curl %.2f(<0.25) eye %d | hand head-space cm %+.0f %+.0f %+.0f -> yaw %+.0f pitch %+.0f | look yaw %+.0f pitch %+.0f",
+                         h ? "R" : "L", py, d, aim, curl, eye ? 1 : 0, hh.x * 100, hh.y * 100, hh.z * 100,
+                         std::atan2(hh.x, -hh.z) * 57.3f, std::atan2(hh.y, std::sqrt(hh.x * hh.x + hh.z * hh.z)) * 57.3f,
+                         std::atan2(lh.x, -lh.z) * 57.3f, std::atan2(lh.y, std::sqrt(lh.x * lh.x + lh.z * lh.z)) * 57.3f);
                 }
                 want[h] = (on ? py > 0.6f : py > 0.75f) && d < 0.65f && aim > (on ? 0.85f : 0.9f) && open;
                 if (!want[h]) wantSince[h] = -1; else if (wantSince[h] < 0) wantSince[h] = t;
-                wpH[h] = wp; teH[h] = toEye;
+                // VD draws a controller model in a tracked hand; the button sits 10 cm toward the eyes so the model never covers it
+                wpH[h] = vdHand[h] ? wp + toEye * 0.10f : wp; teH[h] = toEye;
             }
             V3 wp, toEye;
             if (was && wasPalm && want[wasHand]) { wp = wpH[wasHand]; toEye = teH[wasHand]; }
@@ -2906,6 +2953,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 char ty[128] = "";
                 if (di != vr::k_unTrackedDeviceIndexInvalid) vr::VRSystem()->GetStringTrackedDeviceProperty(di, vr::Prop_ControllerType_String, ty, sizeof ty);
                 bool ht = strstr(ty, "hand") != nullptr;
+                vdHand[h] = strstr(ty, "vd_hand") != nullptr;
+                ctrlHeld[h] = ty[0] && !ht;  // a real controller in that hand
                 if (ht != handTracked[h]) { handTracked[h] = ht; logf("%s hand: %s", h == 0 ? "left" : "right", ty[0] ? ty : "none"); }
                 if (!ht && ty[0]) { bool ix = strstr(ty, "knuckles") != nullptr; if (ix != g_isIndex) { g_isIndex = ix; menuDirty = true; } }
             }
@@ -2940,7 +2989,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 palmDwell = 0; palmDone = true;
                 g_cfg.visible = !g_cfg.visible;
                 if (g_cfg.visible && hmdOk) g_desk.pose = openPose(hmd);
-                playClick(); configDirty = true;
+                playClick(); configDirty = true; if (g_cfg.visible) palmOpenT = t;
                 logf(g_cfg.visible ? "wrist gaze: desktop shown" : "wrist gaze: desktop hidden");
             }
             if (palmDwell != was || palmDone) wristDirty = true;
@@ -2959,7 +3008,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 haptic(h);
             }
             if (!click[h]) consumed[h] = false;
-            if (handTracked[h]) {
+            // the hand closing after the palm button reads as a pinch (measured on Virtual Desktop: the scroll it starts logged
+            // 0.48-0.53 s after the desktop showed, the pinch itself earlier), so a tracked hand's pinch starting within 1 s
+            // of a palm show is eaten until the fingers part; one rule for every streamer
+            if (handTracked[h] && cDown && t - palmOpenT < 1.0) { consumed[h] = true; logf("pinch right after the palm button: ignored"); }
+            if (handTracked[h] && !consumed[h]) {
                 if (armed && cDown && !grabbing && !ms.down && panel == P_DESK && !mouseMode && poseOk[h]) {
                     pinch[h].on = true; pinch[h].scrolling = false; pinch[h].dragging = false; pinch[h].t0 = t; pinch[h].lx = lx; pinch[h].ly = ly; glideV = 0;
                     pinch[h].startY = pinch[h].lastY = col(hpose[h], 3).y;

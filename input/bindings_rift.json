@@ -1,0 +1,15 @@
+{
+  "controller_type": "rift",
+  "name": "SC Overlay default (headset eye tracking)",
+  "description": "The headset's eye gaze aims the pointer",
+  "bindings": {
+    "/actions/main": {
+      "eyetracking": [
+        {
+          "path": "/user/head/eyetracking",
+          "output": "/actions/main/in/gaze"
+        }
+      ]
+    }
+  }
+}

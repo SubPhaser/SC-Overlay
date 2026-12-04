@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Virtual Desktop: eyes, controllers and tracked hands, with the palm button to show or hide the desktop.
+- Eye data comes straight from SteamVR when the headset sends it there.
+- With only hands and no controllers, the eyes always point; a pinch pair can't switch to controller pointing by accident.
+- A pinch right after opening the desktop with the palm no longer scrolls it.
+
 ## 1.0.0
 
 - First release, for Quest Pro through Steam Link, with Quest Pro or Index controllers or tracked hands.

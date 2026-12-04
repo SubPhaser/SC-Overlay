@@ -1,0 +1,67 @@
+{
+  "controller_type": "vd_hand_controller",
+  "name": "SC Overlay default (Virtual Desktop hands)",
+  "description": "Index pinch clicks where you look; a pinch moved up or down scrolls; no right click (VD fires the middle-finger pinch on its own)",
+  "bindings": {
+    "/actions/main": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/index_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/index_pinch",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/click"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/grab"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "trigger",
+          "inputs": {
+            "click": {
+              "output": "/actions/main/in/grab"
+            }
+          }
+        }
+      ],
+      "poses": [
+        {
+          "path": "/user/hand/left/pose/tip",
+          "output": "/actions/main/in/pointer"
+        },
+        {
+          "path": "/user/hand/right/pose/tip",
+          "output": "/actions/main/in/pointer"
+        }
+      ],
+      "skeleton": [
+        {
+          "output": "/actions/main/in/skel_left",
+          "path": "/user/hand/left/input/skeleton/left"
+        },
+        {
+          "output": "/actions/main/in/skel_right",
+          "path": "/user/hand/right/input/skeleton/right"
+        }
+      ]
+    }
+  }
+}

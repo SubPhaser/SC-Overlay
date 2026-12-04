@@ -6,7 +6,7 @@ Control your Windows desktop in VR with your eyes. SC Overlay is a SteamVR overl
 
 ## Who it's for
 
-Right now: Meta Quest Pro streaming over Steam Link, with Quest Pro or Valve Index controllers (tracked hands work too). Virtual Desktop: soon.
+Meta Quest Pro streaming over Steam Link or Virtual Desktop, with Quest Pro or Valve Index controllers or tracked hands.
 
 ## Install
 
@@ -18,14 +18,14 @@ Uninstalling (Windows Settings › Apps) puts your Steam Link settings back the 
 
 ## Requirement
 
-Face tracking that already works through Steam Link (VRCFaceTracking); SC Overlay reads the eye data alongside it, and nothing in your setup changes.
+Eye tracking that reaches the PC. On Steam Link that is the face tracking you already use with VRCFaceTracking; SC Overlay reads the eye data alongside it, and nothing in your setup changes. On Virtual Desktop, turn on forwarding face and eye tracking to the PC in its settings.
 
 ## Controls
 
 | | Quest Pro | Index | Hands |
 |---|---|---|---|
 | Click | trigger | trigger | pinch |
-| Right click | stick press | stick press | thumb to middle finger |
+| Right click | stick press | stick press | thumb to middle finger (Steam Link) |
 | Scroll | stick | stick | pinch and swipe up or down |
 | Show or hide the desktop | both triggers and both grips together | left trackpad click | look at your open palm |
 | Move the desktop | hold the grip while looking at it | hold the grip while looking at it | |
@@ -49,7 +49,7 @@ The first time, calibration starts by itself: look at the centre, keep your head
 
 Open an [issue](../../issues) on GitHub and attach `scoverlay.log` and `scoverlay.prev.log` from `%APPDATA%\SCOverlay`.
 
-No eye data? On the Quest Pro, turn on eye tracking (Settings › Movement tracking) and allow it for Steam Link (Settings › Apps › Permissions).
+No eye data? On the Quest Pro, turn on eye tracking (Settings › Movement tracking) and allow it for Steam Link or Virtual Desktop (Settings › Apps › Permissions). On Virtual Desktop, also turn on forwarding face and eye tracking to the PC.
 
 ## Privacy
 
