@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Pinch scrolling with tracked hands is smooth.
+
 ## 1.1.1
 
 - Only a controller points: without eye data, tracked hands no longer aim at the desktop.

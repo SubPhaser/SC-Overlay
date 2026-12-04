@@ -2401,7 +2401,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     bool ctrlMode = false;  // the controllers point instead of the eyes
     int activeHand = 1;     // in controller mode: the hand whose trigger was pulled last
     bool handTracked[2] = {}, vdHand[2] = {}, ctrlHeld[2] = {}; double typeCheckAt = 0;  // a hand seen by the headset's cameras, no controller
-    struct Pinch { bool on = false, scrolling = false, dragging = false; double t0 = 0; float startY = 0, lastY = 0, lx = 0, ly = 0; } pinch[2];
+    struct Pinch { bool on = false, scrolling = false, dragging = false; double t0 = 0; float startY = 0, lastY = 0, lastFY = 0, lx = 0, ly = 0; } pinch[2];
+    OneEuro scrollF[2];  // the pinch-scroll hand height, smoothed (see the scroll below)
     float glideV = 0, glideAcc = 0;  // wheel units per second after a pinch swipe lets go, and its fraction
     double riseT[2 * B_PER_HAND]; for (double& r : riseT) r = -10;
     double comboFiredT = -10; bool prevBtn[2 * B_PER_HAND] = {}, fourFired = false, seenIdle = false;
@@ -3017,9 +3018,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 if (armed && cDown && !grabbing && !ms.down && panel == P_DESK && !mouseMode && poseOk[h]) {
                     pinch[h].on = true; pinch[h].scrolling = false; pinch[h].dragging = false; pinch[h].t0 = t; pinch[h].lx = lx; pinch[h].ly = ly; glideV = 0;
                     pinch[h].startY = pinch[h].lastY = col(hpose[h], 3).y;
+                    scrollF[h].reset(); scrollF[h].minCut = 3.0f; scrollF[h].beta = 10.0f;
+                    pinch[h].lastFY = scrollF[h].run(pinch[h].startY, dt);
                 }
                 if (pinch[h].on) {
                     float y = poseOk[h] ? col(hpose[h], 3).y : pinch[h].lastY;
+                    // tracked hands jitter frame to frame (recorded on Steam Link: the height step swung 0.4-1.0 cm per 14 ms
+                    // frame at a steady swipe), and a scroll following each step stuttered; it follows the hand through a
+                    // One Euro filter (3 Hz at rest, faster with speed)
+                    float fy = scrollF[h].run(y, dt);
                     if (!pinch[h].scrolling && !pinch[h].dragging && std::fabs(y - pinch[h].startY) > 0.025f) { pinch[h].scrolling = true; logf("pinch scroll"); }
                     if (!pinch[h].scrolling && !pinch[h].dragging && click[h] && t - pinch[h].t0 >= 0.3 && !ms.down) {
                         // held still: the button goes down here and the gaze drags it (the ms block below follows and releases)
@@ -3030,12 +3037,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     }
                     if (pinch[h].scrolling) {
                         // the page follows the hand: hand up moves the content up, which reads further down
-                        float dw = -(y - pinch[h].lastY) * 8000.0f;
+                        float dw = -(fy - pinch[h].lastFY) * 8000.0f;
                         wheelAcc += dw;
                         glideV = 0.6f * glideV + 0.4f * (dw / dt);  // the swipe's speed, smoothed
                         int n = (int)wheelAcc; if (n) { wheelEvent(MOUSEEVENTF_WHEEL, n); wheelAcc -= n; }
                     }
-                    pinch[h].lastY = y;
+                    pinch[h].lastY = y; pinch[h].lastFY = fy;
                     if (!click[h]) {
                         if (!pinch[h].scrolling) glideV = 0;
                         if (!pinch[h].scrolling && !pinch[h].dragging) {
