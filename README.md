@@ -37,13 +37,9 @@ While you hold the desktop with the grip, push the stick up or down to resize it
 
 Every combo can be changed in the settings (the gear under the desktop): one button or a combination, set separately for Quest and Index controllers.
 
-![The settings in VR](docs/settings.png)
+![The settings](docs/settings.png)
 
 The padlock next to the gear locks the desktop in place, so a grip can't move it. Press it again to unlock.
-
-## Eye calibration
-
-The first time, calibration starts by itself: look at the centre, keep your head still, then follow the dots with your eyes only. Repeat it any time with **Calibrate eyes** in the settings; every run makes it steadier.
 
 ## Problems
 

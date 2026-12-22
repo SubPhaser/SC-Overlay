@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- The pointer goes straight where your eyes look. Eye calibration is gone: it only fitted the way the headset sat that day, and afterwards it pushed the pointer up when you looked down.
+- Your real mouse works while an administrator program (MOZA Pit House, Task Manager) is in front: the gaze no longer pulls the pointer away.
+
 ## 1.1.2
 
 - Pinch scrolling with tracked hands is smooth.

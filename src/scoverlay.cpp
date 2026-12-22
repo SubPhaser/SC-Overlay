@@ -14,8 +14,7 @@ with its own keyboard panel.
                               SteamVR's own files (the config folder named in %LOCALAPPDATA%\openvr\openvrpaths.vrpath).
 
 Files: the program (exe, manifest, input\) sits wherever it is installed; everything of the user's lives in
-%APPDATA%\SCOverlay: settings.json (settings, the desktop's position, gaze smoothing, the monitor), eyecal.json
-(eye calibration runs), restore.json (the user's own SteamVR values from before SC Overlay changed them) and
+%APPDATA%\SCOverlay: settings.json (settings, the desktop's position, gaze smoothing, the monitor), restore.json (the user's own SteamVR values from before SC Overlay changed them) and
 scoverlay.log.
 
 Controls (default bindings in input\ for Quest Pro / Touch, Index and Steam Link hands, changeable in SteamVR >
@@ -53,7 +52,6 @@ save button. Three columns:
               slider follows the head (not the eyes, which are too jumpy for fine steps) until the trigger is let go.
               Curvature bends the desktop around the viewer (OpenVR curvature, the share of a full circle its width
               spans); hit tests, the cursor and the gear follow the arc.
-    EYES      the eye calibration (below)
     STATUS    eye data arriving, and the face data forwarded to the user's port (refused: nothing listens there); with
               no eye data it says where eye tracking is turned on in the Quest Pro
     OPEN WITH CONTROLLERS  a segmented switch, Look at wrist / Button combo / Both (default Button combo)
@@ -68,18 +66,6 @@ save button. Three columns:
     ERROR REPORTS  the switch for the automatic error reports (on by default; see the error reports section)
     ADVANCED  Ports, folded: the port SC Overlay listens on (Steam Link follows it live) and the user's port it
               forwards to, each with - and + (held, they repeat)
-Calibration: the first one starts by itself when no eyecal.json exists (once eye data arrives and the desktop
-shows); CALIBRATE repeats it any time. It shows
-nine dots one after another on the desktop itself (centre, then around from the top left corner); he looks at each
-dot's amber centre. First a panel in the middle of the desktop says how (look at the centre, keep the head still and
-centred, move only the eyes) while its ring fills for 5 s, then the dots start by themselves. A dot takes itself: its
-ring fills while the gaze and the head stay steady (within 1.5° over 0.25 s windows) for 0.8 s, and a blink or a
-glance away empties it. The raw gaze of that steady time (median) and the dot's angle in the head's view are added to
-eyecal.json as one run, and the correction is fitted from
-all kept runs (see the eye calibration section); the row shows the mean error before and after it. More
-runs average out the misses. A grip cancels a run. The log lists for every dot how far the raw gaze landed from it on
-the desktop in cm, and the fit. Dots fixed in the head's view were tried first: there his eyes were within half a
-degree, so the error only shows where the desktop really sits.
 The look: the dark iOS kit (glass panels as plain translucent fills, never a live blur; amber for what can be
 pressed). Panels are drawn with GDI+ only when something on them changes; opening, closing and opacity are overlay
 alpha and width changes, never a redraw, so at rest nothing is drawn. --preview draws every panel once into
@@ -539,134 +525,6 @@ static void oscParse(const uint8_t* p, size_t n, int depth) {
     if (nowS() - g_actGazeT.load() < 0.25) return;
     std::lock_guard<std::mutex> lk(g_gazeMx);
     g_gazeDir = norm(d); g_gazeT = nowS(); g_gazeCount++;
-}
-
-// a head-space direction as angles: yaw positive to the right, pitch positive up (OpenVR head: +x right, +y up, -z forward)
-static void gazeAngles(V3 d, float& yaw, float& pit) { yaw = std::atan2(d.x, -d.z); pit = std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)); }
-static V3 angleDir(float yaw, float pit) { return v3(std::sin(yaw) * std::cos(pit), std::sin(pit), -std::cos(yaw) * std::cos(pit)); }
-// ---------------------------------------------------------------- eye calibration (eyecal.json)
-// Every finished calibration run is kept in eyecal.json (the last CAL_KEEP runs, each dot as the dot's and the raw
-// gaze's angles in the head's view, degrees). The correction is fitted afresh from all kept runs at every start and
-// after every run: per axis, true angle = a polynomial in the raw yaw and pitch (quadratic from two runs on, linear
-// with one), least squares with dots that miss by far more than the rest dropped as misses. Measured on his three
-// first runs, held out run by run: no correction 0.81 deg mean error, gain and offset 0.62, linear 0.51, quadratic 0.48.
-struct CalDot { float tyaw, tpit, ryaw, rpit; };
-struct CalRun { std::string when; std::vector<CalDot> dots; };
-static std::vector<CalRun> g_calRuns;
-static const size_t CAL_KEEP = 8;
-struct GazeFit { bool on = false; double cy[6] = {}, cp[6] = {}; float y0 = 0, y1 = 0, p0 = 0, p1 = 0; int runs = 0, used = 0, dropped = 0; float before = 0, after = 0; };
-static GazeFit g_fit;
-
-static void loadEyeCal() {
-    g_calRuns.clear();
-    picojson::value v;
-    if (!readJsonFile(g_data + L"\\eyecal.json", v, "eyecal.json")) { logf("no eyecal.json yet: eye gaze uncorrected"); return; }
-    if (!v.is<picojson::object>()) fail("eyecal.json is not a JSON object");
-    auto& o = v.get<picojson::object>();
-    auto it = o.find("runs");
-    if (it == o.end() || !it->second.is<picojson::array>()) fail("eyecal.json has no runs array");
-    for (auto& rv : it->second.get<picojson::array>()) {
-        if (!rv.is<picojson::object>()) fail("eyecal.json: a run is not an object");
-        auto& ro = rv.get<picojson::object>(); CalRun r;
-        auto w = ro.find("when"); if (w != ro.end() && w->second.is<std::string>()) r.when = w->second.get<std::string>();
-        auto d = ro.find("dots");
-        if (d == ro.end() || !d->second.is<picojson::array>()) fail("eyecal.json: a run has no dots");
-        for (auto& dv : d->second.get<picojson::array>()) {
-            if (!dv.is<picojson::array>() || dv.get<picojson::array>().size() != 4) fail("eyecal.json: a dot is not [dot yaw, dot pitch, gaze yaw, gaze pitch]");
-            auto& q = dv.get<picojson::array>();
-            for (auto& x : q) if (!x.is<double>()) fail("eyecal.json: a dot holds a non-number");
-            r.dots.push_back({ (float)q[0].get<double>(), (float)q[1].get<double>(), (float)q[2].get<double>(), (float)q[3].get<double>() });
-        }
-        g_calRuns.push_back(r);
-    }
-}
-static void saveEyeCal() {
-    picojson::array runs;
-    for (auto& r : g_calRuns) {
-        picojson::object ro; picojson::array dots;
-        for (auto& d : r.dots) {
-            picojson::array q;
-            for (float x : { d.tyaw, d.tpit, d.ryaw, d.rpit }) q.push_back(picojson::value(std::round(x * 1000.0) / 1000.0));
-            dots.push_back(picojson::value(q));
-        }
-        ro["when"] = picojson::value(r.when); ro["dots"] = picojson::value(dots);
-        runs.push_back(picojson::value(ro));
-    }
-    picojson::object o; o["runs"] = picojson::value(runs);
-    writeJsonFile(g_data + L"\\eyecal.json", picojson::value(o), "eyecal.json");
-}
-static void gazeFeat(double y, double p, double f[6]) { f[0] = 1; f[1] = y; f[2] = p; f[3] = y * y; f[4] = y * p; f[5] = p * p; }
-// least squares over the first k features; false when the dots do not pin the k terms down
-static bool gazeSolve(const std::vector<CalDot>& ds, const std::vector<bool>& keep, int k, bool pitch, double c[6]) {
-    double A[6][7] = {};
-    for (size_t i = 0; i < ds.size(); i++) {
-        if (!keep[i]) continue;
-        double f[6]; gazeFeat(ds[i].ryaw, ds[i].rpit, f);
-        double t = pitch ? ds[i].tpit : ds[i].tyaw;
-        for (int r = 0; r < k; r++) { for (int q = 0; q < k; q++) A[r][q] += f[r] * f[q]; A[r][k] += f[r] * t; }
-    }
-    for (int col = 0; col < k; col++) {
-        int piv = col;
-        for (int r = col + 1; r < k; r++) if (std::fabs(A[r][col]) > std::fabs(A[piv][col])) piv = r;
-        if (std::fabs(A[piv][col]) < 1e-9) return false;
-        for (int q = 0; q <= k; q++) std::swap(A[col][q], A[piv][q]);
-        for (int r = 0; r < k; r++) if (r != col) { double m = A[r][col] / A[col][col]; for (int q = col; q <= k; q++) A[r][q] -= m * A[col][q]; }
-    }
-    for (int i = 0; i < 6; i++) c[i] = i < k ? A[i][k] / A[i][i] : 0.0;
-    return true;
-}
-static void gazePoly(const GazeFit& g, double y, double p, double& ty, double& tp) {
-    double f[6]; gazeFeat(y, p, f); ty = tp = 0;
-    for (int i = 0; i < 6; i++) { ty += g.cy[i] * f[i]; tp += g.cp[i] * f[i]; }
-}
-static void fitGaze() {
-    g_fit = GazeFit{};
-    std::vector<CalDot> ds;
-    for (auto& r : g_calRuns) ds.insert(ds.end(), r.dots.begin(), r.dots.end());
-    if (ds.empty()) return;
-    GazeFit g; g.runs = (int)g_calRuns.size();
-    int k = g.runs >= 2 ? 6 : 3;
-    std::vector<bool> keep(ds.size(), true);
-    std::vector<float> res(ds.size());
-    for (int pass = 0; pass < 5; pass++) {
-        if (!gazeSolve(ds, keep, k, false, g.cy) || !gazeSolve(ds, keep, k, true, g.cp)) { logf("eye correction: the dots do not fit (too few or all in one line), gaze uncorrected"); return; }
-        std::vector<float> kr;
-        for (size_t i = 0; i < ds.size(); i++) {
-            double ty, tp; gazePoly(g, ds[i].ryaw, ds[i].rpit, ty, tp);
-            res[i] = (float)std::hypot(ty - ds[i].tyaw, tp - ds[i].tpit);
-            if (keep[i]) kr.push_back(res[i]);
-        }
-        std::nth_element(kr.begin(), kr.begin() + kr.size() / 2, kr.end());
-        float thr = std::max(2.5f * kr[kr.size() / 2], 0.75f);  // a miss: well beyond the usual scatter
-        bool changed = false;
-        for (size_t i = 0; i < ds.size(); i++) { bool kk = res[i] < thr; if (kk != keep[i]) { keep[i] = kk; changed = true; } }
-        if (!changed) break;
-    }
-    g.y0 = g.p0 = 1e9f; g.y1 = g.p1 = -1e9f;
-    for (size_t i = 0; i < ds.size(); i++) {
-        if (!keep[i]) { g.dropped++; continue; }
-        g.used++;
-        g.y0 = std::min(g.y0, ds[i].ryaw); g.y1 = std::max(g.y1, ds[i].ryaw); g.p0 = std::min(g.p0, ds[i].rpit); g.p1 = std::max(g.p1, ds[i].rpit);
-        g.before += (float)std::hypot(ds[i].ryaw - ds[i].tyaw, ds[i].rpit - ds[i].tpit); g.after += res[i];
-    }
-    g.before /= g.used; g.after /= g.used;
-    // the slope at the middle of the view must be a sane stretch, else the runs disagree with each other
-    if (!(g.cy[1] > 0.6 && g.cy[1] < 1.6 && g.cp[2] > 0.6 && g.cp[2] < 1.6)) {
-        logf("eye correction rejected: slopes %.2f / %.2f are no eye error; gaze uncorrected (delete eyecal.json and calibrate again)", g.cy[1], g.cp[2]);
-        return;
-    }
-    g.on = true; g_fit = g;
-    double ty, tp; gazePoly(g, 0, 0, ty, tp);
-    logf("eye correction from %d runs (%d dots, %d dropped as misses, %s): mean error %.2f -> %.2f deg; straight ahead it moves the gaze %+.2f deg up, %+.2f deg right",
-         g.runs, g.used, g.dropped, k == 6 ? "quadratic" : "linear", g.before, g.after, tp, ty);
-}
-// the calibration's correction, within the calibrated angles (a little beyond them it holds the edge's correction)
-static V3 gazeCorrect(V3 d) {
-    if (!g_fit.on) return d;
-    float y, p; gazeAngles(d, y, p); y /= DEG; p /= DEG;
-    float yc = clampf(y, g_fit.y0 - 3, g_fit.y1 + 3), pc = clampf(p, g_fit.p0 - 3, g_fit.p1 + 3);
-    double ty, tp; gazePoly(g_fit, yc, pc, ty, tp);
-    return angleDir((float)(y + ty - yc) * DEG, (float)(p + tp - pc) * DEG);
 }
 
 // ---------------------------------------------------------------- restore.json: the user's own SteamVR values
@@ -1238,7 +1096,7 @@ static G::Pen* iconPen(const G::Color& c, float w) {
 }
 
 // ---------------------------------------------------------------- icons: simple line drawings in a box of size s at (x, y)
-enum Icon { IC_OPACITY, IC_CURVE, IC_KEYBOARD, IC_EYE, IC_SCREEN, IC_PULSE, IC_FACE, IC_UPDATE, IC_INFO, IC_PORTS, IC_REPORT,
+enum Icon { IC_OPACITY, IC_CURVE, IC_KEYBOARD, IC_SCREEN, IC_PULSE, IC_FACE, IC_UPDATE, IC_INFO, IC_PORTS, IC_REPORT,
             IC_CHEVRON_R, IC_CHEVRON_D, IC_SHIFT, IC_BACKSPACE, IC_RETURN, IC_LEFT, IC_RIGHT, IC_UP, IC_DOWN, IC_DESKTOP,
             IC_TRIGGER, IC_GRIP, IC_STICK };
 static void drawIcon(G::Graphics& g, Icon ic, float x, float y, float s, const G::Color& c, float stroke) {
@@ -1256,9 +1114,6 @@ static void drawIcon(G::Graphics& g, Icon ic, float x, float y, float s, const G
         G::GraphicsPath r; roundPath(r, x + 2 * u, y + 6 * u, 20 * u, 13 * u, 2.5f * u); g.DrawPath(p.get(), &r);
         for (int i = 0; i < 4; i++) fillCircle(g, x + (6.5f + i * 3.7f) * u, y + 10.5f * u, 1.1f * u, c);
         line(8, 15, 16, 15); break; }
-    case IC_EYE: {
-        G::GraphicsPath e; e.AddBezier(P(2, 12), P(7, 4), P(17, 4), P(22, 12)); e.AddBezier(P(22, 12), P(17, 20), P(7, 20), P(2, 12));
-        g.DrawPath(p.get(), &e); fillCircle(g, x + 12 * u, y + 12 * u, 3.2f * u, c); break; }
     case IC_SCREEN: case IC_DESKTOP: {
         G::GraphicsPath r; roundPath(r, x + 2 * u, y + 4 * u, 20 * u, 13 * u, 2 * u); g.DrawPath(p.get(), &r);
         line(12, 17, 12, 20.5f); line(8, 20.5f, 16, 20.5f); break; }
@@ -1535,6 +1390,41 @@ static LRESULT CALLBACK llMouse(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION && !(((MSLLHOOKSTRUCT*)l)->flags & LLMHF_INJECTED)) g_physMouseT = nowS();
     return CallNextHookEx(nullptr, code, w, l);
 }
+// While a window of an administrator program is in front or under the pointer (MOZA Pit House, Task Manager), Windows
+// hides the real mouse from the hook above, and the gaze would fight the hand for the pointer. Then a pointer that moved
+// to a spot SC Overlay did not put it is the real mouse. Only then: a game that keeps re-centring the pointer would
+// otherwise read as a hand on the mouse.
+static struct { POINT p; double t; } g_injected[32] = {};  // where SC Overlay itself put the pointer lately
+static int g_injectedN = 0;
+static DWORD integrityOf(DWORD pid) {  // 0 when it cannot be read
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), tok = nullptr; DWORD lvl = 0, n = 0;
+    if (!h) return 0;
+    if (OpenProcessToken(h, TOKEN_QUERY, &tok)) {
+        alignas(8) BYTE b[256];
+        if (GetTokenInformation(tok, TokenIntegrityLevel, b, sizeof b, &n)) { PSID sid = ((TOKEN_MANDATORY_LABEL*)b)->Label.Sid; lvl = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1); }
+        CloseHandle(tok);
+    }
+    CloseHandle(h);
+    return lvl;
+}
+static bool aboveUs(HWND w) {
+    static const DWORD ours = integrityOf(GetCurrentProcessId());
+    DWORD pid = 0; if (w) GetWindowThreadProcessId(w, &pid);
+    return pid && integrityOf(pid) > ours;
+}
+static void watchHiddenMouse(double t) {  // every frame
+    static POINT last{ LONG_MIN, 0 }; static double checkAt = 0; static bool hidden = false;
+    POINT p; if (!GetCursorPos(&p)) return;
+    if (t >= checkAt) {
+        checkAt = t + 0.2;
+        bool h = aboveUs(GetForegroundWindow()) || aboveUs(WindowFromPoint(p));
+        if (h != hidden) { hidden = h; logf(h ? "an administrator window hides the real mouse from Windows' hook: its moves are read from the pointer" : "the real mouse is seen by the hook again"); }
+    }
+    bool moved = last.x != LONG_MIN && (p.x != last.x || p.y != last.y); last = p;
+    if (!hidden || !moved) return;
+    for (auto& i : g_injected) if (i.t > 0 && t - i.t < 0.3 && std::abs(i.p.x - p.x) <= 2 && std::abs(i.p.y - p.y) <= 2) return;
+    g_physMouseT = t + 1.5;  // 3 s instead of 1.5: a click without a move is hidden too
+}
 static void hookThread(HANDLE ready) {
     g_hookThreadId = GetCurrentThreadId();
     HHOOK hk = SetWindowsHookExW(WH_MOUSE_LL, llMouse, GetModuleHandleW(nullptr), 0);
@@ -1555,6 +1445,7 @@ static void mouseEvent(int x, int y, DWORD flags, int data = 0) {
     in.mi.dy = (LONG)std::lround((y - vy) * 65535.0 / (vh - 1));
     in.mi.mouseData = (DWORD)data;
     in.mi.dwFlags = flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    g_injected[g_injectedN++ % 32] = { { x, y }, nowS() };
     sendInputs(&in, 1);
 }
 
@@ -1595,21 +1486,6 @@ static void drawRing(Canvas& c, float f) {
         G::Pen arc(rgba(255, 255, 255), 5.0f); arc.SetStartCap(G::LineCapRound); arc.SetEndCap(G::LineCapRound);
         g->DrawArc(&arc, cx - r, cx - r, 2 * r, 2 * r, -90.0f, sweep);
     }
-    g.reset();
-    c.upload();
-}
-// a guide panel: a title and an instruction, the ring (the combo ring's overlay) on its right; the eye calibration
-// opens with it
-static const int GUIDE_W = 760, GUIDE_H = 260;
-static const wchar_t* CAL_TITLE = L"Eye calibration";
-static const wchar_t* CAL_TEXT = L"Look at the centre and keep your head still. Centre your head on it, then move only your eyes to each dot. It starts by itself.";
-static void drawGuide(Canvas& c, const std::wstring& title, const std::wstring& body) {
-    auto g = c.begin();
-    // nearly opaque: it hangs over the busy desktop, whose text would show through the usual glass
-    fillRound(*g, 0, 0, (float)c.w, (float)c.h, 36, rgba(28, 28, 30, 250));
-    uiText(*g, title, 36, 28, c.w - 220.0f, 50, 36, I_INK, 0, true);
-    G::StringFormat f; G::SolidBrush b(I_INK2);
-    g->DrawString(body.c_str(), -1, uiFont(27, false), G::RectF(36, 88, c.w - 230.0f, c.h - 108.0f), &f, &b);
     g.reset();
     c.upload();
 }
@@ -1660,7 +1536,7 @@ static void drawLock(Canvas& c, bool hover, bool locked) {
 static const int MENU_W = 1800, MENU_H = 1000, COL_W = 560;
 static const float MENU_WIDTH_M = 0.9f;
 static const int COL_X[3] = { 40, 620, 1200 };
-enum { W_NONE = -1, W_OPACITY, W_CURVE, W_KEYB, W_CAL, W_UPDATE, W_REPORTS, W_ADV, W_LISTEN_DN, W_LISTEN_UP, W_FWD_DN, W_FWD_UP,
+enum { W_NONE = -1, W_OPACITY, W_CURVE, W_KEYB, W_UPDATE, W_REPORTS, W_ADV, W_LISTEN_DN, W_LISTEN_UP, W_FWD_DN, W_FWD_UP,
        W_OPEN0, W_OPEN1, W_OPEN2, W_COMBO, W_SWITCH, W_MON0 };  // W_OPEN0 + OPEN_WRIST / OPEN_BUTTONS / OPEN_BOTH
 static const int SLIDERS = 3, TRACK_X = 88, TRACK_R = 28;  // a slider's track runs from TRACK_X to the card's width minus TRACK_R
 static const float CURVE_MAX = 0.3f;              // the desktop's width spans at most 30 % of a circle
@@ -1710,7 +1586,7 @@ static void grabThumbs() {
     logf("monitor pictures: %d in %.0f ms", (int)g_thumbs.size(), (nowS() - t0) * 1000);
 }
 
-static void drawMenu(Canvas& c, int hover, int pressed, int calStep, int calPoints) {
+static void drawMenu(Canvas& c, int hover, int pressed) {
     double t0 = nowS();
     auto g = c.begin();
     g_widgets.clear();
@@ -1740,7 +1616,7 @@ static void drawMenu(Canvas& c, int hover, int pressed, int calStep, int calPoin
     auto rowLabel = [&](int col, int y, int h, const std::wstring& s) { uiText(*g, s, (float)COL_X[col] + TRACK_X, (float)y, 300, (float)h, 32, I_INK); };
     auto chevron = [&](int col, int y, int h, Icon ic) { drawIcon(*g, ic, (float)COL_X[col] + COL_W - 52, (float)y + (h - 28) / 2.0f, 28, I_INK3, 3.2f); };
 
-    // ---- column 1: DISPLAY, EYES
+    // ---- column 1: DISPLAY, STATUS
     header(0, 30, L"DISPLAY");
     card(0, 76, 3 * 124);
     const wchar_t* sname[3] = { L"Opacity", L"Curve", L"Keyboard width" };
@@ -1759,39 +1635,24 @@ static void drawMenu(Canvas& c, int hover, int pressed, int calStep, int calPoin
         fillCircle(*g, kx, ty + 2, 17, I_SHADOW); fillCircle(*g, kx, ty, 16, rgba(255, 255, 255));
         widget(r, x, y, COL_W, 124);
     }
-    header(0, 470, L"EYES");
-    card(0, 514, 100);
-    rowBg(0, 514, 100, W_CAL, true, true);
-    tile(0, 538, IC_EYE);
-    rowLabel(0, 514, 100, calStep >= 0 ? L"Look at the dot" : calStep == -2 ? L"Getting ready" : L"Calibrate eyes");
-    {
-        wchar_t v[96];
-        if (calStep >= 0) swprintf(v, 96, L"dot %d of %d", calStep + 1, calPoints);
-        else if (calStep == -2) swprintf(v, 96, L"starting");
-        else if (g_fit.on) swprintf(v, 96, L"%.1f° → %.1f°", g_fit.before, g_fit.after);
-        else swprintf(v, 96, L"not calibrated");
-        uiText(*g, v, (float)COL_X[0] + 300, 514, COL_W - 370.0f, 100, 28, calStep != -1 ? I_AMBER : I_INK2, 2);
-        chevron(0, 514, 100, IC_CHEVRON_R);
-    }
-    widget(W_CAL, COL_X[0], 514, COL_W, 100);
-    header(0, 636, L"STATUS");
-    card(0, 682, 200);
-    tile(0, 706, IC_PULSE);
-    rowLabel(0, 682, 100, L"Eye data");
-    dotText((float)COL_X[0] + COL_W - 28, 682, 100, g_eyeState ? L"arriving" : L"none", g_eyeState ? I_GREEN : I_RED);
-    hair(0, 782);
-    tile(0, 806, IC_FACE);
-    rowLabel(0, 782, 100, L"Face tracking");
+    header(0, 470, L"STATUS");
+    card(0, 516, 200);
+    tile(0, 540, IC_PULSE);
+    rowLabel(0, 516, 100, L"Eye data");
+    dotText((float)COL_X[0] + COL_W - 28, 516, 100, g_eyeState ? L"arriving" : L"none", g_eyeState ? I_GREEN : I_RED);
+    hair(0, 616);
+    tile(0, 640, IC_FACE);
+    rowLabel(0, 616, 100, L"Face tracking");
     {
         std::wstring port = std::to_wstring(g_oscForward.load());
-        if (g_faceState == 1) dotText((float)COL_X[0] + COL_W - 28, 782, 100, L"sent to " + port, I_GREEN);
-        else if (g_faceState == 2) dotText((float)COL_X[0] + COL_W - 28, 782, 100, L"nothing on " + port, I_AMBER);
-        else dotText((float)COL_X[0] + COL_W - 28, 782, 100, L"waiting", I_INK3);
+        if (g_faceState == 1) dotText((float)COL_X[0] + COL_W - 28, 616, 100, L"sent to " + port, I_GREEN);
+        else if (g_faceState == 2) dotText((float)COL_X[0] + COL_W - 28, 616, 100, L"nothing on " + port, I_AMBER);
+        else dotText((float)COL_X[0] + COL_W - 28, 616, 100, L"waiting", I_INK3);
     }
     if (!g_eyeState) {
         G::StringFormat f; G::SolidBrush b(I_AMBER);
         g->DrawString(L"No eye data. On the Quest Pro: Settings › Movement tracking › Eye tracking on. Allow eye tracking for Steam Link: Settings › Apps › Permissions.",
-                      -1, uiFont(21, false), G::RectF((float)COL_X[0] + 20, 892, COL_W - 40.0f, 104), &f, &b);
+                      -1, uiFont(21, false), G::RectF((float)COL_X[0] + 20, 726, COL_W - 40.0f, 104), &f, &b);
     }
 
     // ---- column 2: SCREEN
@@ -2013,27 +1874,11 @@ static void drawCursor(Canvas& c) {
     g.reset();
     c.upload();
 }
-// an eye calibration dot: a small amber centre to fixate inside a faint ring that fills green while the gaze holds still
-static void drawCalDot(Canvas& c, float fill) {
-    auto g = c.begin();
-    float cx = c.w / 2.0f, cy = c.h / 2.0f;
-    fillCircle(*g, cx, cy, 56, rgba(0, 0, 0, 110));
-    G::Pen track(rgba(245, 245, 247, 150), 7); g->DrawEllipse(&track, cx - 42, cy - 42, 84.0f, 84.0f);
-    float sweep = 360.0f * clampf(fill, 0, 1);
-    if (sweep > 0.5f) {
-        G::Pen arc(I_GREEN, 9.0f); arc.SetStartCap(G::LineCapRound); arc.SetEndCap(G::LineCapRound);
-        g->DrawArc(&arc, cx - 42, cy - 42, 84.0f, 84.0f, -90.0f, sweep);
-    }
-    fillCircle(*g, cx, cy, 9, rgba(0, 0, 0, 200)); fillCircle(*g, cx, cy, 6, I_AMBER);
-    g.reset();
-    c.upload();
-}
-
 // Updates come from the GitHub releases through Velopack: an installed copy asks at start and on "Check for updates"
 // and downloads a newer version in the background. Its row then turns into "Install now": SC Overlay hands the update
 // to Velopack's Update.exe, saves and exits, and Update.exe swaps the files and starts it again a few seconds later,
 // with SteamVR still running. Left alone, the downloaded update is applied at the next start (Velopack's auto apply in
-// VelopackApp::Run). Settings and calibration live in %APPDATA%\SCOverlay, outside the swapped files. A copy that is
+// VelopackApp::Run). The settings live in %APPDATA%\SCOverlay, outside the swapped files. A copy that is
 // not installed (a build folder) has no Update.exe one folder above the program and says so. A failed check (no
 // network, GitHub down) is shown in the row and logged, and the next check tries again.
 static const char* UPDATE_URL = "https://github.com/SubPhaser/SC-Overlay/releases/latest/download";
@@ -2104,7 +1949,7 @@ struct Ov {
     float hgt() const { return w * aspect; }
     float radius() const { return w / (2 * 3.14159265f * curve); }
 };
-static Ov g_desk, g_keyb, g_cursor, g_wrist, g_gear, g_lock, g_menu, g_mouse, g_cal, g_ring, g_guide;
+static Ov g_desk, g_keyb, g_cursor, g_wrist, g_gear, g_lock, g_menu, g_mouse, g_ring;
 enum { P_NONE = -1, P_DESK, P_KEYB, P_WRIST, P_GEAR, P_MENU, P_LOCK };
 
 static void ovCreate(Ov& o, const char* key, const char* name, uint32_t sort) {
@@ -2214,22 +2059,20 @@ static void previewPanels() {
     g_oscListen = 9025; g_oscForward = 9015; g_eyeState = 1; g_faceState = 1; g_advOpen = true;
     g_mons = listMonitors(); g_monShown = pickMonitor(g_mons); grabThumbs();
     buildKeys(); checkLayout();
-    Canvas kb, kbFn, menu, menuNoEyes, gear, lockOn, lockOff, palm, ring, cursor, dot, guide;
+    Canvas kb, kbFn, menu, menuNoEyes, gear, lockOn, lockOff, palm, ring, cursor;
     kb.create(KB_W, KB_H_FN); drawKeyboard(kb, 24, 26);  // one key looked at, one pressed into its well
     g_fnRow = true; placeKeys(); kbFn.create(KB_W, KB_H_FN); drawKeyboard(kbFn, 3, -1); g_fnRow = false; placeKeys();
-    menu.create(MENU_W, MENU_H); drawMenu(menu, W_CAL, W_NONE, -1, 9);
+    menu.create(MENU_W, MENU_H); drawMenu(menu, W_OPACITY, W_NONE);
     g_eyeState = 0; g_faceState = 0; g_advOpen = false;
     g_recording = true; g_recWhich = 1; g_recMask = btnBit(0, B_TRIGGER) | btnBit(1, B_A); g_cfg.openWith = OPEN_BOTH;  // the second panel records the switch
-    menuNoEyes.create(MENU_W, MENU_H); drawMenu(menuNoEyes, W_MON0, W_NONE, -1, 9);
+    menuNoEyes.create(MENU_W, MENU_H); drawMenu(menuNoEyes, W_MON0, W_NONE);
     gear.create(GEAR_PX, GEAR_PX); drawGear(gear, false, false);
     lockOn.create(GEAR_PX, GEAR_PX); drawLock(lockOn, false, true); lockOff.create(GEAR_PX, GEAR_PX); drawLock(lockOff, false, false);
     palm.create(128, 128); drawPalm(palm, 0.65f);
     ring.create(96, 96); drawRing(ring, 0.6f);
     cursor.create(64, 64); drawCursor(cursor);
-    dot.create(128, 128); drawCalDot(dot, 0.6f);
-    guide.create(GUIDE_W, GUIDE_H); drawGuide(guide, CAL_TITLE, CAL_TEXT);
     struct Item { Canvas* c; const wchar_t* name; } items[] = { { &kb, L"keyboard" }, { &kbFn, L"keyboard-fn" }, { &menu, L"settings" }, { &menuNoEyes, L"settings-no-eye-data" },
-        { &gear, L"gear" }, { &lockOn, L"lock-locked" }, { &lockOff, L"lock-movable" }, { &palm, L"palm" }, { &ring, L"combo-ring" }, { &cursor, L"cursor" }, { &dot, L"calibration-dot" }, { &guide, L"calibration-guide" } };
+        { &gear, L"gear" }, { &lockOn, L"lock-locked" }, { &lockOff, L"lock-movable" }, { &palm, L"palm" }, { &ring, L"combo-ring" }, { &cursor, L"cursor" } };
     for (auto& it : items) savePng(it.c->gb, dir + L"\\" + it.name + L".png");
     // the sheet: the panels as they hang in VR, over a dark gradient standing in for a room
     G::Bitmap sheet(3800, 2400, PixelFormat32bppARGB);
@@ -2247,10 +2090,6 @@ static void previewPanels() {
         // the ring overlay where it hangs over the recording panel (0.035 m on the 0.9 m panel)
         { float rp = 0.035f / MENU_WIDTH_M * MENU_W; g.DrawImage(ring.gb, 1950 + g_ringPx[0] - rp / 2, 100 + g_ringPx[1] - rp / 2, rp, rp); }
         g.DrawImage(cursor.gb, 2650, 1400, 128, 128);
-        g.DrawImage(dot.gb, 2900, 1400, 256, 256);
-        // the calibration's guide panel with its ring
-        g.DrawImage(guide.gb, 2000, 1800, GUIDE_W, GUIDE_H);
-        { float rp = 0.035f / 0.36f * GUIDE_W, rx = GUIDE_W - 0.045f / 0.36f * GUIDE_W; g.DrawImage(ring.gb, 2000 + rx - rp / 2, 1800 + GUIDE_H / 2.0f - rp / 2, rp, rp); }
     }
     savePng(&sheet, dir + L"\\sheet.png");
     logf("preview pictures written to %s", utf8(dir).c_str());
@@ -2286,7 +2125,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (registerMode) { logf("--register"); registerApp(); return 0; }
     SetUnhandledExceptionFilter(crashFilter);
     loadConfig();
-    loadEyeCal(); fitGaze();
     loadRestore();
     G::GdiplusStartupInput gsi; ULONG_PTR gdipToken = 0;
     if (G::GdiplusStartup(&gdipToken, &gsi, nullptr) != G::Ok) fail("GDI+ did not start");
@@ -2332,14 +2170,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     ovCreate(g_menu, "sc.overlay.menu", "SC Overlay menu", 3);
     ovCreate(g_cursor, "sc.overlay.cursor", "SC Overlay cursor", 10);
     ovCreate(g_mouse, "sc.overlay.mouse", "SC Overlay mouse pointer", 11);
-    ovCreate(g_cal, "sc.overlay.cal", "SC Overlay eye calibration", 12);
     ovCreate(g_ring, "sc.overlay.ring", "SC Overlay combo countdown", 13);
-    ovCreate(g_guide, "sc.overlay.guide", "SC Overlay guide", 12);
 
     buildKeys(); checkLayout();
     buildClick();
-    Canvas cKeyb, cPalm, cRing, cCursor, cGear, cLock, cMenu, cMouse, cCal, cGuide;
-    cCal.create(128, 128); g_cal.aspect = 1;
+    Canvas cKeyb, cPalm, cRing, cCursor, cGear, cLock, cMenu, cMouse;
     cMouse.create(MCUR_PX, MCUR_PX); g_mouse.aspect = 1;
     HCURSOR lastHc = nullptr; int hotX = 0, hotY = 0;
     cGear.create(GEAR_PX, GEAR_PX); cMenu.create(MENU_W, MENU_H);
@@ -2347,8 +2182,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     g_gear.aspect = 1; g_gear.w = 0.05f; g_menu.aspect = (float)MENU_H / MENU_W; g_menu.w = MENU_WIDTH_M;
     cKeyb.create(KB_W, KB_H_FN); cPalm.create(128, 128); cRing.create(96, 96); cCursor.create(64, 64);
     g_ring.aspect = 1; g_ring.w = 0.035f;
-    cGuide.create(GUIDE_W, GUIDE_H); g_guide.aspect = (float)GUIDE_H / GUIDE_W; g_guide.w = 0.36f;
-    for (Ov* o : { &g_keyb, &g_wrist, &g_gear, &g_lock, &g_menu, &g_cursor, &g_mouse, &g_cal, &g_ring, &g_guide })
+    for (Ov* o : { &g_keyb, &g_wrist, &g_gear, &g_lock, &g_menu, &g_cursor, &g_mouse, &g_ring })
         vr::VROverlay()->SetOverlayFlag(o->h, vr::VROverlayFlags_IsPremultiplied, true);
     g_keyb.aspect = 0; g_wrist.aspect = 1;  // the keyboard's aspect and texture bounds are set at its first drawing g_cursor.aspect = 1;
     g_wrist.w = 0.045f;
@@ -2393,7 +2227,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int menuHover = W_NONE, menuRow = 0, menuPressed = W_NONE; double menuPressedUntil = 0; float menuVal0 = 0;
     float deskFade = 0, menuFade = 0; bool fadeDirty = true;  // 0..1 while opening or closing, see applyAlphas
     int portHeld = W_NONE, portHand = -1; double portRepeatAt = 0;  // a held port button repeats
-    double eyeMissingSince = -1, monCheckAt = 0; bool autoCalDone = false; bool eyeHintShown = false; uint64_t lastFwd = 0;
+    double eyeMissingSince = -1, monCheckAt = 0; bool eyeHintShown = false; uint64_t lastFwd = 0;
     bool menuOpen = false, gearHover = false, gearDirty = true, lockHover = false, lockDirty = true, menuDirty = true; int menuHand = -1; float menuHead0 = 0;
     bool hot = false; int hotFrames = 0;
     bool prevClick[2] = {}, prevGrab[2] = {}, prevR[2] = {}, consumed[2] = {};
@@ -2465,34 +2299,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto haptic = [&](int h) { vr::VRInput()->TriggerHapticVibrationAction(aHaptic, 0, 0.02f, 180, 0.35f, hand[h]); };
     auto keyTick = [&](int h) { vr::VRInput()->TriggerHapticVibrationAction(aHaptic, 0, 0.012f, 320, 0.6f, hand[h]); };
     int pressedKey = -1; double pressedUntil = 0;
-    // eye calibration: nine dots on the desktop itself (fractions of its width and height from the centre, centre
-    // first, then around from the top left), where he really looks; the gaze is recorded around each trigger pull and a
-    // gain and offset per axis are fitted from the raw gaze angles against the dots' angles in the head's view
-    static const float CAL_PTS[9][2] = { { 0, 0 }, { -0.42f, 0.4f }, { 0, 0.4f }, { 0.42f, 0.4f }, { 0.42f, 0 },
-                                         { 0.42f, -0.4f }, { 0, -0.4f }, { -0.42f, -0.4f }, { -0.42f, 0 } };
-    const int CAL_N = 9;
-    // per gaze sample: the raw gaze and the dot as angles in the head's view (degrees), and where the raw gaze hit the desktop
-    struct GazeSample { double t; float yaw, pit, tyaw, tpit; bool hit; float hx, hy; };
-    struct Calib { int step = -1; double introT = -1, dotT = 0, steadyT = 0; float fillShown = -1; double lastT = -1; std::vector<GazeSample> buf; float raw[9][2] = {}, tgt[9][2] = {}; } cal;
-    auto calDot = [&](float& lx, float& ly) { lx = CAL_PTS[cal.step][0] * g_desk.w; ly = CAL_PTS[cal.step][1] * g_desk.hgt(); };
-    auto calPlace = [&]() {
-        float lx, ly; calDot(lx, ly);
-        g_cal.w = 0.035f; g_cal.pose = onSurface(g_desk, lx, ly, 0.004f); ovPlace(g_cal);
-        drawCalDot(cCal, 0); setTex(g_cal.h, cCal.tex);
-        cal.dotT = cal.steadyT = nowS(); cal.fillShown = 0;
-    };
-    auto calStop = [&](const char* why) { if (why) logf("%s", why); cal.step = -1; cal.introT = -1; ovShow(g_cal, false); ovShow(g_guide, false); menuDirty = true; };
-    auto calFinish = [&]() {
-        CalRun r; SYSTEMTIME st; GetLocalTime(&st);
-        char when[32]; snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d:%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        r.when = when;
-        for (int i = 0; i < CAL_N; i++) r.dots.push_back({ cal.tgt[i][0], cal.tgt[i][1], cal.raw[i][0], cal.raw[i][1] });
-        g_calRuns.push_back(r);
-        while (g_calRuns.size() > CAL_KEEP) g_calRuns.erase(g_calRuns.begin());
-        saveEyeCal(); fitGaze();
-        playClick(); haptic(0); haptic(1);
-        calStop(nullptr);
-    };
     auto deskPixel = [&](float lx, float ly, int& x, int& y) {
         RECT r = g_cap.desc.DesktopCoordinates;
         float u = clampf(lx / g_desk.w + 0.5f, 0, 1), v = clampf(0.5f - ly / g_desk.hgt(), 0, 1);
@@ -2691,7 +2497,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 // controller mode is controllers only: a controller that drops out of tracking points nowhere, never the eyes
                 if (ch >= 0) { org = col(hpose[ch], 3); dir = norm(col(hpose[ch], 2) * -1.0f); haveRay = true; }
             } else if (hmdOk && gt > 0 && t - gt < 0.25) {
-                org = col(hmd, 3); dir = norm(xdir(hmd, gazeCorrect(gd))); haveRay = eye = true;
+                org = col(hmd, 3); dir = norm(xdir(hmd, gd)); haveRay = eye = true;
             } else {
                 // without eye data a controller points; a tracked hand never does (on any streamer)
                 int ph = poseOk[1] && !handTracked[1] ? 1 : (poseOk[0] && !handTracked[0] ? 0 : -1);
@@ -2828,90 +2634,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             float rlx = (g_ringPx[0] / (float)MENU_W - 0.5f) * g_menu.w, rly = (0.5f - g_ringPx[1] / (float)MENU_H) * g_menu.hgt();
             g_ring.pose = mul(g_menu.pose, translate(rlx, rly, 0.003f)); ovPlace(g_ring);
         }
-        if (cal.step >= 0) { float lx, ly; calDot(lx, ly); g_cal.pose = onSurface(g_desk, lx, ly, 0.004f); ovPlace(g_cal); }
-        // the guide panel in the middle of the desktop, where he looks to centre his head; its ring counts 5 s down
-        if (cal.introT >= 0) {
-            // on a curved desktop the screen's sides bend toward him past the flat panel's edges: the panel stands that much
-            // further forward, so no part of it is behind the screen
-            float zoff = 0.006f;
-            if (g_desk.curve >= 1e-4f) { float R = g_desk.radius(), hw = g_guide.w / 2; zoff += R - std::sqrt(std::max(0.0f, R * R - hw * hw)); }
-            g_guide.pose = onSurface(g_desk, 0, 0, zoff); ovPlace(g_guide);
-            g_ring.pose = mul(g_guide.pose, translate(g_guide.w / 2 - 0.045f, 0, 0.003f)); ovPlace(g_ring);
-            ovShow(g_guide, true);
-            float f = (float)((t - cal.introT) / 5.0);
-            if (std::fabs(f - cal.fillShown) > 0.01f) { cal.fillShown = f; drawRing(cRing, f); setTex(g_ring.h, cRing.tex); }
-            bool gripped = false;
-            for (int h = 0; h < 2; h++) gripped |= grb[h] && !prevGrab[h];
-            if (!vis) calStop("eye calibration stopped: the desktop was hidden");
-            else if (gripped) calStop("eye calibration canceled by a grip");
-            else if (f >= 1) {
-                cal.introT = -1; ovShow(g_guide, false);
-                cal.step = 0; cal.buf.clear(); calPlace(); ovShow(g_cal, true); menuDirty = true;
-                logf("eye calibration started");
-            }
-        }
-
-        // eye calibration running: the raw gaze is recorded, a dot takes itself once the gaze holds still, a grip cancels;
-        // no panel is hit
-        if (cal.step >= 0) {
-            if (!vis) calStop("eye calibration stopped: the desktop was hidden");
-            if (cal.step >= 0 && gt > cal.lastT && hmdOk) {
-                cal.lastT = gt;
-                GazeSample g{}; g.t = gt; gazeAngles(gd, g.yaw, g.pit); g.yaw /= DEG; g.pit /= DEG;
-                float lx, ly; calDot(lx, ly);
-                V3 dotHead = col(mul(rinv(hmd), onSurface(g_desk, lx, ly, 0)), 3);
-                gazeAngles(norm(dotHead), g.tyaw, g.tpit); g.tyaw /= DEG; g.tpit /= DEG;
-                float tt; g.hit = rayHit(g_desk, col(hmd, 3), norm(xdir(hmd, gd)), 100.0f, g.hx, g.hy, tt);
-                cal.buf.push_back(g);
-            }
-            while (!cal.buf.empty() && t - cal.buf.front().t > 2.0) cal.buf.erase(cal.buf.begin());
-            for (int h = 0; h < 2 && cal.step >= 0; h++)
-                if (grb[h] && !prevGrab[h]) { calStop("eye calibration canceled by a grip"); break; }
-            if (cal.step >= 0 && t - gt > 0.5) calStop("eye calibration stopped: no eye data");
-            // steady: over the last 0.25 s the raw gaze and the dot's place in the head's view (the head) each stay within
-            // 1.5°; the first 0.5 s after a dot appears is the eyes travelling to it. Unsteady restarts the 0.8 s.
-            if (cal.step >= 0) {
-                float lo[4] = { 1e9f, 1e9f, 1e9f, 1e9f }, hi[4] = { -1e9f, -1e9f, -1e9f, -1e9f }; int nw = 0;
-                for (auto& g : cal.buf) if (g.t >= t - 0.25) {
-                    float q[4] = { g.yaw, g.pit, g.tyaw, g.tpit };
-                    for (int i = 0; i < 4; i++) { lo[i] = std::min(lo[i], q[i]); hi[i] = std::max(hi[i], q[i]); }
-                    nw++;
-                }
-                bool steady = nw >= 8 && t - cal.dotT > 0.5;
-                for (int i = 0; i < 4 && steady; i++) steady = hi[i] - lo[i] < 1.5f;
-                if (!steady) cal.steadyT = t;
-                float fill = (float)((t - cal.steadyT) / 0.8);
-                if (std::fabs(fill - cal.fillShown) > 0.04f || (fill == 0 && cal.fillShown != 0)) { cal.fillShown = fill; drawCalDot(cCal, fill); setTex(g_cal.h, cCal.tex); }
-            }
-            if (cal.step >= 0 && t - cal.steadyT >= 0.8) {
-                // the gaze of the steady time, median per value
-                std::vector<float> v[6];
-                for (auto& g : cal.buf) if (g.t >= cal.steadyT - 0.25) {
-                    v[0].push_back(g.yaw); v[1].push_back(g.pit); v[2].push_back(g.tyaw); v[3].push_back(g.tpit);
-                    if (g.hit) { v[4].push_back(g.hx); v[5].push_back(g.hy); }
-                }
-                haptic(0); haptic(1); playClick();
-                int n = (int)v[0].size();
-                if (n < 5) {
-                    logf("eye calibration dot %d: only %d gaze samples, it waits for a steady look again", cal.step + 1, n);
-                    cal.steadyT = t;
-                } else {
-                    float m[6] = {};
-                    for (int i = 0; i < 6; i++) if (!v[i].empty()) { std::nth_element(v[i].begin(), v[i].begin() + v[i].size() / 2, v[i].end()); m[i] = v[i][v[i].size() / 2]; }
-                    cal.raw[cal.step][0] = m[0]; cal.raw[cal.step][1] = m[1]; cal.tgt[cal.step][0] = m[2]; cal.tgt[cal.step][1] = m[3];
-                    float lx, ly; calDot(lx, ly);
-                    if (v[4].empty())
-                        logf("eye calibration dot %d (%+.2f, %+.2f of the desktop): dot at %+.2f right %+.2f up, the eyes reported %+.2f right %+.2f up, off the desktop",
-                             cal.step + 1, CAL_PTS[cal.step][0], CAL_PTS[cal.step][1], m[2], m[3], m[0], m[1]);
-                    else
-                        logf("eye calibration dot %d (%+.2f, %+.2f of the desktop): dot at %+.2f right %+.2f up, the eyes reported %+.2f right %+.2f up; on the desktop the gaze landed %.1f cm %s and %.1f cm %s (%d samples)",
-                             cal.step + 1, CAL_PTS[cal.step][0], CAL_PTS[cal.step][1], m[2], m[3], m[0], m[1],
-                             std::fabs(m[5] - ly) * 100, m[5] < ly ? "below" : "above", std::fabs(m[4] - lx) * 100, m[4] < lx ? "left" : "right", n);
-                    if (++cal.step >= CAL_N) calFinish(); else { calPlace(); menuDirty = true; }
-                }
-            }
-            haveRay = false;
-        }
 
         // hit test
         int panel = P_NONE; float lx = 0, ly = 0, best = 1e9f;
@@ -2931,7 +2653,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         lastPanel = panel;
 
         bool grabbing = grab[0].panel != P_NONE || grab[1].panel != P_NONE;
-        bool newHot = g_recording || cal.step >= 0 || panel != P_NONE || grabbing || ms.down || heldKey >= 0 || menuHand >= 0 || pinch[0].on || pinch[1].on;
+        bool newHot = g_recording || panel != P_NONE || grabbing || ms.down || heldKey >= 0 || menuHand >= 0 || pinch[0].on || pinch[1].on;
         hotFrames = newHot ? (hot ? hotFrames + 1 : 1) : 0;
         hot = newHot;
         bool armed = hotFrames >= 2;  // a button already held when the gaze arrived is no click
@@ -2970,6 +2692,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         int nr = panel == P_MENU ? menuWidgetAt((lx / g_menu.w + 0.5f) * MENU_W, (0.5f - ly / g_menu.hgt()) * MENU_H) : W_NONE;
         if (nr != menuHover) { menuHover = nr; menuDirty = true; }
 
+        watchHiddenMouse(t);
         bool mouseMode = t - g_physMouseT.load() < 1.5;
         if (mouseMode != lastMouseMode) { lastMouseMode = mouseMode; logf(mouseMode ? "real mouse in use, gaze paused" : "gaze steers the pointer again"); }
         // the OS pointer follows the gaze over the desk, so hover effects and tooltips work
@@ -3085,12 +2808,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     menuOpen = !menuOpen; menuDirty = gearDirty = true; haptic(h);
                     if (menuOpen) grabThumbs();
                     logf(menuOpen ? "settings opened" : "settings closed");
-                } else if (panel == P_MENU && menuHover == W_CAL) {
-                    if (cal.step < 0 && cal.introT < 0 && t - gt < 0.25) {
-                        cal.introT = t; cal.fillShown = -1; drawGuide(cGuide, CAL_TITLE, CAL_TEXT); setTex(g_guide.h, cGuide.tex);
-                        menuDirty = true; haptic(h);
-                        logf("eye calibration: the guide panel, the dots follow in 5 s");
-                    } else if (cal.step < 0) logf("eye calibration needs eye data, none is arriving");
                 } else if (panel == P_MENU && menuHover >= W_OPACITY && menuHover < SLIDERS) {
                     float hx, hy, ht;
                     if (hmdOk && rayHit(g_menu, col(hmd, 3), norm(col(hmd, 2) * -1.0f), 100.0f, hx, hy, ht)) {
@@ -3192,7 +2909,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             bool on = deskFade > 0;
             ovShow(g_desk, on); ovShow(g_keyb, on && menuFade < 1); ovShow(g_gear, on); ovShow(g_lock, on); ovShow(g_menu, on && menuFade > 0);
             ovShow(g_wrist, wristVis);
-            ovShow(g_ring, (g_recording && menuFade >= 1) || cal.introT >= 0);
+            ovShow(g_ring, g_recording && menuFade >= 1);
         }
         POINT mp; RECT dr = g_cap.desc.DesktopCoordinates;
         bool showReal = mouseMode && vis && g_desk.shown && GetCursorPos(&mp) && mp.x >= dr.left && mp.x < dr.right && mp.y >= dr.top && mp.y < dr.bottom;
@@ -3243,11 +2960,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 if (g_cfg.visible && !menuOpen) { menuOpen = true; menuDirty = gearDirty = true; grabThumbs(); }
                 logf("no eye data for 15 s: told where to turn eye tracking on");
             }
-            // never calibrated: the first calibration starts by itself, once, as soon as eye data arrives and the desktop shows
-            if (!autoCalDone && g_calRuns.empty() && ok && vis && g_cap.tex && cal.step < 0 && cal.introT < 0 && !g_recording) {
-                autoCalDone = true; cal.introT = t; cal.fillShown = -1; drawGuide(cGuide, CAL_TITLE, CAL_TEXT); setTex(g_guide.h, cGuide.tex);
-                menuDirty = true; logf("no eye calibration yet: the first one starts by itself");
-            }
         }
         if (keybDirty && vis) {
             drawKeyboard(cKeyb, hoverKey, pressedKey); setTex(g_keyb.h, cKeyb.tex); keybDirty = false;
@@ -3260,7 +2972,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         if (gearDirty && vis) { drawGear(cGear, gearHover, menuOpen); setTex(g_gear.h, cGear.tex); gearDirty = false; }
         if (lockDirty && vis) { drawLock(cLock, lockHover, g_cfg.moveLocked); setTex(g_lock.h, cLock.tex); lockDirty = false; }
-        if (menuDirty && menuOpen) { drawMenu(cMenu, menuHover, menuPressed, cal.introT >= 0 ? -2 : cal.step, CAL_N); setTex(g_menu.h, cMenu.tex); menuDirty = false; }
+        if (menuDirty && menuOpen) { drawMenu(cMenu, menuHover, menuPressed); setTex(g_menu.h, cMenu.tex); menuDirty = false; }
         if (wristDirty && wristVis) {
             drawPalm(cPalm, palmDone ? 1.0f : palmDwell); setTex(g_wrist.h, cPalm.tex);
             wristDirty = false;
